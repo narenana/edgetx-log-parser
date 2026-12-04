@@ -12,6 +12,9 @@ import { lazyWithReload } from '../utils/lazyWithReload'
 import { reportDebriefErrors } from '../utils/sentry'
 import { SEVERITY_RANK } from '../debrief/detectors.js'
 import FullscreenButton from './FullscreenButton'
+import ViewErrorBoundary, { ViewUnavailable } from './ViewErrorBoundary'
+import { webglAvailable } from '../utils/webgl'
+import { fmtMMSS } from '../utils/format'
 import { track, usageBeacon } from '../utils/analytics'
 
 // FlightSummaryModal is now rendered at the App level so it can be
@@ -50,7 +53,11 @@ function ds(label, data, color, extra = {}) {
   }
 }
 
-export default function Dashboard({ log, theme = 'light', viewMode = 2, autoPlay = false, onAutoPlayConsumed }) {
+export default function Dashboard({ log, theme = 'light', viewMode = 2, autoPlay = false, onAutoPlayConsumed, onViewModeChange }) {
+  // Probed once per page (cached). Without WebGL neither the globe nor the
+  // attitude view can start, so their panes show a message instead.
+  const webgl = useMemo(() => webglAvailable(), [])
+  const switchToClassic = onViewModeChange ? () => onViewModeChange(1) : undefined
   // viewMode is owned by App (the header hosts the Classic / 3D-Globe toggle).
   const [cursorIndex, setCursorIndex] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -464,7 +471,7 @@ export default function Dashboard({ log, theme = 'light', viewMode = 2, autoPlay
   // ── Cursor info string ──────────────────────────────────────────────────────
   const cursorRow = rows[cursorIndex]
   cursorRowRef.current = cursorRow ?? null
-  const fmtClock = s => `${Math.floor(s / 60)}:${(Math.round(s) % 60).toString().padStart(2, '0')}`
+  const fmtClock = fmtMMSS
   const totalSec = rows.length ? rows[rows.length - 1]._tSec : 0
   // Dock cursor string is just position-in-flight now; the telemetry bar
   // owns the live values (mode / altitude / speed), so we don't duplicate them.
@@ -480,16 +487,25 @@ export default function Dashboard({ log, theme = 'light', viewMode = 2, autoPlay
             log.hasGPS ? (
               <>
                 <div className="globe-wrap">
-                  <FullscreenButton targetClass="globe-wrap" />
-                  <Suspense fallback={<div className="lazy-fallback">Loading 3D globe…</div>}>
-                    <GlobeView
-                      key={log.filename}
-                      rows={rows}
-                      cursorIndex={cursorIndex}
-                      virtualTimeRef={virtualTimeRef}
-                      telemetryBarRef={telemetryBarRef}
-                    />
-                  </Suspense>
+                  {webgl ? (
+                    <ViewErrorBoundary
+                      name="globe"
+                      fallback={err => <ViewUnavailable view="globe" error={err} onSwitchToClassic={switchToClassic} />}
+                    >
+                      <FullscreenButton targetClass="globe-wrap" />
+                      <Suspense fallback={<div className="lazy-fallback">Loading 3D globe…</div>}>
+                        <GlobeView
+                          key={log.filename}
+                          rows={rows}
+                          cursorIndex={cursorIndex}
+                          virtualTimeRef={virtualTimeRef}
+                          telemetryBarRef={telemetryBarRef}
+                        />
+                      </Suspense>
+                    </ViewErrorBoundary>
+                  ) : (
+                    <ViewUnavailable view="globe" onSwitchToClassic={switchToClassic} />
+                  )}
                 </div>
               </>
             ) : (
@@ -506,9 +522,18 @@ export default function Dashboard({ log, theme = 'light', viewMode = 2, autoPlay
                   <div className="no-gps-msg">No GPS data</div>
                 )}
               </div>
-              <Suspense fallback={<div className="lazy-fallback attitude-view">Loading attitude view…</div>}>
-                <AltitudeAttitudeView rows={rows} cursorIndex={cursorIndex} virtualTimeRef={virtualTimeRef} />
-              </Suspense>
+              {webgl ? (
+                <ViewErrorBoundary
+                  name="attitude"
+                  fallback={err => <ViewUnavailable view="attitude" error={err} className="attitude-view" />}
+                >
+                  <Suspense fallback={<div className="lazy-fallback attitude-view">Loading attitude view…</div>}>
+                    <AltitudeAttitudeView rows={rows} cursorIndex={cursorIndex} virtualTimeRef={virtualTimeRef} />
+                  </Suspense>
+                </ViewErrorBoundary>
+              ) : (
+                <ViewUnavailable view="attitude" className="attitude-view" />
+              )}
             </>
           )}
 

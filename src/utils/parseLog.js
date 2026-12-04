@@ -1,5 +1,6 @@
 import Papa from 'papaparse'
 import { runDebrief } from '../debrief/index.js'
+import { extent } from './extent.js'
 
 const R2D = 180 / Math.PI
 
@@ -169,15 +170,19 @@ export function parseEdgeTXLog(text, filename) {
 
   const stats = {
     duration: rows.length > 1 ? rows[rows.length - 1]._tSec : 0,
-    maxAlt: altVals.length ? Math.max(...altVals) : 0,
-    minAlt: altVals.length ? Math.min(...altVals) : 0,
-    maxSpeed: spdVals.length ? Math.max(...spdVals) : 0,
-    maxClimb: vspVals.length ? Math.max(...vspVals) : 0,
-    maxSink: vspVals.length ? Math.min(...vspVals) : 0,
+    // extent(), not Math.max(...arr): spreading a long log's values as
+    // function arguments overflows the call stack (Sentry RC-LOG-VIEWER-Z).
+    maxAlt: extent(altVals)[1],
+    minAlt: extent(altVals)[0],
+    maxSpeed: extent(spdVals)[1],
+    // null when the log has no VSpd column; the UI then hides the tiles
+    // rather than showing a made-up 0.0 m/s.
+    maxClimb: vspVals.length ? extent(vspVals)[1] : null,
+    maxSink: vspVals.length ? extent(vspVals)[0] : null,
     distanceKm: totalDistKm,
     maxDistFromHomeKm,
-    minVoltage: voltVals.length ? Math.min(...voltVals) : null,
-    maxCapacity: capVals.length ? Math.max(...capVals) : null,
+    minVoltage: voltVals.length ? extent(voltVals)[0] : null,
+    maxCapacity: capVals.length ? extent(capVals)[1] : null,
     maxCurrent,
     minRSSI,
     dominantMode,

@@ -1,3 +1,5 @@
+import { fmtMMSS } from '../utils/format'
+
 /**
  * Debrief evidence chart — a small but complete chart, not a naked
  * polyline: framed plot area, three recessive gridlines with labelled
@@ -20,10 +22,7 @@ const fmtY = (v, unit) => {
   return unit ? `${s} ${unit}` : s
 }
 const fmtX = (v, xUnit) => {
-  if (xUnit === 's') {
-    const m = Math.floor(v / 60)
-    return `${m}:${String(Math.round(v % 60)).padStart(2, '0')}`
-  }
+  if (xUnit === 's') return fmtMMSS(v)
   if (xUnit === 'm') return v >= 1000 ? `${(v / 1000).toFixed(1)} km` : `${Math.round(v)} m`
   if (xUnit === 'pct') return `${Math.round(v)}%`
   return String(Math.round(v))

@@ -6,18 +6,13 @@ import { interpRows } from '../utils/interpRows'
 import { track } from '../utils/analytics'
 import { analyzeGpsCadence, dedupeFixes, hermitePathGeodetic } from '../utils/pathSmoothing.js'
 import { CAMERA_VIEWS, parseCameraViewFromUrl, DEFAULT_CHASE_M } from '../utils/cameraViews'
+import { fmColor } from '../utils/flightModeColors'
+import { extent } from '../utils/extent'
 
 // Cesium Ion token comes from Vite env (VITE_CESIUM_TOKEN). Empty token still
 // renders Bing-imagery fallback; a real token unlocks higher-res tiles + 3D Tiles.
 Cesium.Ion.defaultAccessToken = import.meta.env.VITE_CESIUM_TOKEN || ''
 
-const FM_COLORS = {
-  ANGL: '#9ece6a', RTH: '#f7768e', CRUZ: '#7dcfff',
-  MANU: '#565f89', ACRO: '#ff9e64', HOLD: '#bb9af7',
-  NAVWP: '#e0af68', POSHOLD: '#bb9af7', ALTHOLD: '#ff79c6',
-  LAND: '#f7768e',
-}
-function fmColor(m) { return FM_COLORS[m] || '#7aa2f7' }
 
 // Interpolate between two angles (radians) along the shortest arc, so a
 // camera azimuth easing from 350° to 10° crosses 0° rather than unwinding
@@ -497,7 +492,21 @@ export default function GlobeView({
       navigationHelpButton: false, animation: false, timeline: false,
       baseLayerPicker: false, fullscreenButton: false,
       selectionIndicator: false, infoBox: false,
+      // No default base layer. Cesium's default is Bing imagery via Cesium
+      // ion, which we removed again below anyway — but its request still
+      // went out to api.cesium.com on every globe load (401 without a token,
+      // "Request has failed. Status Code: 401" in the console).
+      baseLayer: false,
     })
+
+    // Cesium's Viewer picks on click (select an entity) and double-click
+    // (track it). We use neither: there's no info box, and trackedEntity is
+    // deliberately avoided (see releaseAuto below). The pick itself could
+    // throw inside Cesium — "Invalid array length" in
+    // createPotentiallyVisibleSet (Sentry RC-LOG-VIEWER-X) — straight to
+    // window.onerror. Remove both handlers.
+    viewer.screenSpaceEventHandler.removeInputAction(Cesium.ScreenSpaceEventType.LEFT_CLICK)
+    viewer.screenSpaceEventHandler.removeInputAction(Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK)
 
     // Anti-aliasing: bump MSAA from Cesium's default 4 to 8 and enable
     // the FXAA post-pass. The combination came out clearly best in a
@@ -1607,12 +1616,16 @@ export default function GlobeView({
     })
 
     // Initial fly-to
-    const lons = gpsRows.map(r => r._lon), lats = gpsRows.map(r => r._lat)
+    // extent(), not Math.min(...lons): spreading every GPS row as a function
+    // argument overflowed the call stack on long logs and crashed the globe
+    // (Sentry RC-LOG-VIEWER-Z, "Maximum call stack size exceeded").
+    const [lonMin, lonMax] = extent(gpsRows.map(r => r._lon))
+    const [latMin, latMax] = extent(gpsRows.map(r => r._lat))
     const pad = 0.008
     viewer.camera.flyTo({
       destination: Cesium.Rectangle.fromDegrees(
-        Math.min(...lons) - pad, Math.min(...lats) - pad,
-        Math.max(...lons) + pad, Math.max(...lats) + pad,
+        lonMin - pad, latMin - pad,
+        lonMax + pad, latMax + pad,
       ),
       orientation: { heading: 0, pitch: Cesium.Math.toRadians(-50), roll: 0 },
       duration: 2,

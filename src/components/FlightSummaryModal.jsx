@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { track } from '../utils/analytics'
+import { fmtMMSS } from '../utils/format'
 
 // Three-step processing animation. Same visuals for every load path —
 // the only difference is that step 0 ("Parsing telemetry") absorbs the
@@ -232,8 +233,12 @@ export default function FlightSummaryModal({ log, parsing, onProceed, onCloseLog
               {log.hasGPS && log.stats.distanceKm > 0 && (
                 <Tile label="Total distance" value={fmtDistance(log.stats.distanceKm)} />
               )}
-              <Tile label="Max climb" value={log.stats.maxClimb.toFixed(1)} unit="m/s" />
-              <Tile label="Max sink" value={Math.abs(log.stats.maxSink).toFixed(1)} unit="m/s" />
+              {log.stats.maxClimb != null && log.stats.maxSink != null && (
+                <>
+                  <Tile label="Max climb" value={log.stats.maxClimb.toFixed(1)} unit="m/s" />
+                  <Tile label="Max sink" value={Math.abs(log.stats.maxSink).toFixed(1)} unit="m/s" />
+                </>
+              )}
               {log.hasBattery && log.stats.minVoltage != null && (
                 <Tile label="Min voltage" value={log.stats.minVoltage.toFixed(1)} unit="V" />
               )}
@@ -310,11 +315,7 @@ function Tile({ label, value, unit }) {
 
 // ── Formatting helpers ────────────────────────────────────────────────────
 
-function fmtDuration(sec) {
-  const m = Math.floor(sec / 60)
-  const s = Math.round(sec % 60)
-  return `${m}:${s.toString().padStart(2, '0')}`
-}
+const fmtDuration = fmtMMSS
 
 // Live-updating elapsed display per step. Pending = blank, active = time
 // since startedAt right now, done = startedAt → finishedAt span.

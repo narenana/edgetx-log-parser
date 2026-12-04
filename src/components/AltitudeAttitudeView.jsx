@@ -2,6 +2,7 @@ import { useEffect, useRef, useMemo } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
 import { interpRows } from '../utils/interpRows'
+import { extent } from '../utils/extent'
 
 const DEG2RAD = Math.PI / 180
 
@@ -262,8 +263,9 @@ export default function AltitudeAttitudeView({ rows, cursorIndex, virtualTimeRef
 
   useMemo(() => {
     baRef.current = rows[0]?.['Alt(m)'] ?? 0
-    const alts = rows.map(r => r['Alt(m)'] ?? 0)
-    arRef.current = Math.max(30, Math.max(...alts) - Math.min(...alts))
+    // extent(), not Math.max(...alts): a long log overflows the call stack.
+    const [lo, hi] = extent(rows.map(r => r['Alt(m)'] ?? 0))
+    arRef.current = Math.max(30, hi - lo)
   }, [rows])
 
   useEffect(() => {

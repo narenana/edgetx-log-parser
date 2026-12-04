@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import { fmColor } from './FlightMap'
+import { fmColor } from '../utils/flightModeColors'
+import { fmtMMSS } from '../utils/format'
 
 const EVENT_STYLES = {
   takeoff: { icon: '▲', label: 'T/O',     color: '#9ece6a' },
@@ -8,6 +9,17 @@ const EVENT_STYLES = {
   land:    { icon: '▼', label: 'LND',     color: '#7dcfff' },
   debrief: { icon: '⛔', label: 'Finding', color: '#f7768e' },
   highlight: { icon: '★', label: 'Highlight', color: '#ffb000' },
+}
+
+// A segment's length in seconds, from the rows' own timestamps (up to the
+// next segment's first row, so adjacent segments add up to the flight).
+// It used to print the row count as seconds, which only holds for a 1 Hz
+// radio log: a 3-minute blackbox flight at ~35 rows/s read "MANUAL — 6498s".
+function segSeconds(rows, seg) {
+  const t0 = rows[seg.start]?._tSec
+  const t1 = rows[seg.end + 1]?._tSec ?? rows[seg.end]?._tSec
+  if (!Number.isFinite(t0) || !Number.isFinite(t1)) return `${seg.end - seg.start + 1} rows`
+  return `${Math.max(1, Math.round(t1 - t0))}s`
 }
 
 export default function FlightModeBar({
@@ -66,7 +78,7 @@ export default function FlightModeBar({
               width: `${((seg.end - seg.start + 1) / total) * 100}%`,
               background: fmColor(seg.mode),
             }}
-            title={`${seg.mode} — ${seg.end - seg.start + 1}s`}
+            title={`${seg.mode} — ${segSeconds(rows, seg)}`}
           />
         ))}
         {events.map((ev, i) => {
@@ -75,7 +87,7 @@ export default function FlightModeBar({
           const t = rows[ev.index]?._tSec ?? 0
           // A highlight marker carries its own label ("Fastest 134 km/h"); the
           // built-in events fall back to the style's short label.
-          const label = `${ev.label || style.label} · T+${Math.floor(t / 60)}:${String(Math.round(t) % 60).padStart(2, '0')}`
+          const label = `${ev.label || style.label} · T+${fmtMMSS(t)}`
           return (
             <button
               key={`ev-${i}`}

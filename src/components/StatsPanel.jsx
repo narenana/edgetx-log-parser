@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { fmtMMSS } from '../utils/format'
 
 /**
  * Whole-flight stats panel. Sits at the TOP of dashboard-right (above
@@ -27,11 +28,7 @@ function fmt(val, decimals = 0, unit = '') {
   return `${val.toFixed(decimals)}${unit}`
 }
 
-function fmtDuration(sec) {
-  const m = Math.floor(sec / 60)
-  const s = Math.round(sec % 60)
-  return `${m}:${s.toString().padStart(2, '0')}`
-}
+const fmtDuration = fmtMMSS
 
 function fmtDistance(km) {
   if (km == null || isNaN(km)) return '—'
@@ -61,10 +58,13 @@ export default function StatsPanel({ log }) {
   if (hasGPS && stats.maxDistFromHomeKm > 0) {
     items.push({ label: 'Max from home', value: fmtDistance(stats.maxDistFromHomeKm) })
   }
-  items.push(
-    { label: 'Max Climb', value: fmt(stats.maxClimb, 1), unit: 'm/s' },
-    { label: 'Max Sink',  value: fmt(Math.abs(stats.maxSink), 1), unit: 'm/s' },
-  )
+  // null = the log has no vertical-speed source; don't invent a 0.0.
+  if (stats.maxClimb != null && stats.maxSink != null) {
+    items.push(
+      { label: 'Max Climb', value: fmt(stats.maxClimb, 1), unit: 'm/s' },
+      { label: 'Max Sink',  value: fmt(Math.abs(stats.maxSink), 1), unit: 'm/s' },
+    )
+  }
   if (hasBattery && stats.minVoltage != null) {
     items.push({ label: 'Min Voltage', value: fmt(stats.minVoltage, 1), unit: 'V' })
   }

@@ -38,14 +38,20 @@ export default function FullscreenButton({ targetClass }) {
   }, [])
 
   const toggle = () => {
+    // Both calls return promises that reject when the browser refuses —
+    // no user activation, a permissions policy, an iframe without
+    // allowfullscreen. Left uncaught, that surfaced as an unhandled
+    // rejection with a native TypeError and no stack (most likely Sentry
+    // RC-LOG-VIEWER-10, "not granted" on Edge). A refusal just leaves the
+    // view windowed, so swallow it.
     if (document.fullscreenElement) {
-      document.exitFullscreen?.()
+      document.exitFullscreen?.()?.catch?.(() => {})
       return
     }
     // Walk up from the button to find the wrap with the requested class.
     let el = btnRef.current?.parentElement
     while (el && !el.classList.contains(targetClass)) el = el.parentElement
-    el?.requestFullscreen?.()
+    el?.requestFullscreen?.()?.catch?.(() => {})
   }
 
   return (

@@ -3,6 +3,7 @@ import { TEMPLATES, checksFor, debriefAsText, formatEvidence } from '../debrief/
 import DebriefChart from './DebriefChart.jsx'
 import { SEVERITY_RANK } from '../debrief/detectors.js'
 import { track } from '../utils/analytics'
+import { fmtMMSS } from '../utils/format'
 // Narration tier is web-only: Electron builds compile it out entirely
 // (design invariant #7 — no /api/debrief string in the desktop bundle).
 const IS_WEB = import.meta.env.VITE_BUILD_TARGET === 'web'
@@ -22,7 +23,7 @@ const SEV_ICON = { critical: '⛔', warning: '⚠️', notice: '▲', info: 'ℹ
 const SEV_LABEL = { critical: 'CRITICAL', warning: 'WARNING', notice: 'NOTICE', info: 'INFO' }
 
 
-const fmtT = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
+const fmtT = fmtMMSS
 
 function evidencePairs(f) {
   return Object.entries(f.evidence || {})

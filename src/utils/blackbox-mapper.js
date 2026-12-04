@@ -71,6 +71,9 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
   const i_rssi = idxOf(mainFieldNames, 'rssi')
   const i_motor0 = idxOf(mainFieldNames, 'motor[0]')
   const i_navState = idxOf(mainFieldNames, 'navState')
+  // iNAV's own fused vertical speed (cm/s, + = up): the number its vario,
+  // OSD and CRSF telemetry show. Not logged by Betaflight.
+  const i_navVelZ = idxOf(mainFieldNames, 'navVel[2]')
   // Pilot input channels. Roll/pitch/yaw come from rcCommand[0..2]
   // (post-curve stick command, -500..+500 → -100..+100 %).
   //
@@ -94,6 +97,23 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
   const i_gpsSpeed = hasGps ? idxOf(gpsFieldNames, 'GPS_speed') : -1
   const i_gpsHdg = hasGps ? idxOf(gpsFieldNames, 'GPS_ground_course') : -1
   const i_gpsFix = hasGps ? idxOf(gpsFieldNames, 'GPS_fixType') : -1
+  // GPS velocity, NED down component, cm/s (iNAV GPS frames).
+  const i_gpsVelD = hasGps ? idxOf(gpsFieldNames, 'GPS_velned[2]') : -1
+
+  // ── Flight mode from slow frames (iNAV) ─────────────────────────────
+  // iNAV's slow frames log `activeFlightModeFlags`: the FC's runtime
+  // flight-mode bitmask, i.e. the mode the OSD showed. (The slow
+  // `flightModeFlags` field is the switch/box selection, not the active
+  // mode.) Prefer it over the main-frame navState: iNAV 9 logs navState
+  // as 0 for a whole flight flown without a nav mode, so every row came
+  // out with no mode and the mode bar read UNKNOWN end to end.
+  const slowNames = parsed.slowFieldNames ? Array.from(parsed.slowFieldNames) : []
+  const slowTimes = slowNames.length ? parsed.slowTimes : null
+  const slowFrames = slowNames.length ? parsed.slowFrames : null
+  const slowCols = slowNames.length ? parsed.slowCols : 0
+  const numSlow = slowTimes ? sanitizeDecodedTimes(slowTimes) : 0
+  const i_slowActiveFm = slowNames.indexOf('activeFlightModeFlags')
+  let slowPtr = 0
 
   const totalSec = (mainTimes[numMain - 1] - mainTimes[0]) / 1e6
   const epoch = Date.now() - totalSec * 1000
@@ -163,6 +183,7 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
       gpsAltMslM = null,
       gpsSpeedKmh = null,
       gpsHdg = null,
+      gpsVelDCmS = null,
       hasFix = false
     if (gpsTimes && gpsPtr < numGps) {
       const fixOk = i_gpsFix < 0 || cell(gpsFrames, gpsPtr, i_gpsFix, gpsCols) >= 2
@@ -198,6 +219,9 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
         if (i_gpsSpeed >= 0) {
           gpsSpeedKmh = lerp(gpsFrames[baseA + i_gpsSpeed], gpsFrames[baseB + i_gpsSpeed]) * 0.036
         }
+        if (i_gpsVelD >= 0) {
+          gpsVelDCmS = lerp(gpsFrames[baseA + i_gpsVelD], gpsFrames[baseB + i_gpsVelD])
+        }
         if (i_gpsHdg >= 0) {
           // Heading lerps through the shortest arc to avoid 359°→1°
           // shooting around the long way.
@@ -228,6 +252,19 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
       prevLon = lon
     }
 
+    // Vertical speed, m/s, + = climbing: iNAV's estimate when logged, else
+    // the GPS velocity's down component. Null when neither was logged.
+    let vspd = null
+    if (i_navVelZ >= 0) vspd = cell(mainFrames, i, i_navVelZ, mainCols) / 100
+    else if (gpsVelDCmS != null) vspd = -gpsVelDCmS / 100
+
+    // Active flight-mode flags in force at this row (latest slow frame).
+    let fmFlags = null
+    if (i_slowActiveFm >= 0 && numSlow > 0) {
+      while (slowPtr + 1 < numSlow && slowTimes[slowPtr + 1] <= tUs) slowPtr++
+      if (slowTimes[slowPtr] <= tUs) fmFlags = slowFrames[slowPtr * slowCols + i_slowActiveFm]
+    }
+
     const ts = epoch + tSec * 1000
     const dt = new Date(ts)
     rows[i] = {
@@ -241,7 +278,7 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
       'Alt(m)': altM,                  // AGL (above launch)
       'AltMSL(m)': gpsAltMslM,         // absolute MSL — for 3D globe
       'GSpd(kmh)': gpsSpeedKmh,
-      'VSpd(m/s)': null,
+      'VSpd(m/s)': vspd,
       'Hdg(°)': yawDeg ?? gpsHdg,
       'Ptch(rad)': pitchDeg != null ? (pitchDeg * Math.PI) / 180 : null,
       'Roll(rad)': rollDeg != null ? (rollDeg * Math.PI) / 180 : null,
@@ -262,7 +299,7 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
       '1RSS(dB)': i_rssi >= 0 ? cell(mainFrames, i, i_rssi, mainCols) : null,
       '2RSS(dB)': null,
       'RQly(%)': null,
-      FM: navStateLabel(i_navState >= 0 ? cell(mainFrames, i, i_navState, mainCols) : null),
+      FM: flightModeLabel(i_navState >= 0 ? cell(mainFrames, i, i_navState, mainCols) : null, fmFlags),
       'motor[0]': i_motor0 >= 0 ? cell(mainFrames, i, i_motor0, mainCols) : null,
       _stickRoll:  stickRoll,
       _stickPitch: stickPitch,
@@ -282,6 +319,7 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
   let maxAlt = -Infinity, minAlt = Infinity
   let maxSpeed = -Infinity
   let minVoltage = Infinity
+  let maxClimb = -Infinity, maxSink = Infinity
   let maxCurrent = 0
   let voltageSeen = false
   let currentSeen = false
@@ -293,6 +331,11 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
     }
     const s = r['GSpd(kmh)']
     if (s != null && !isNaN(s) && s > maxSpeed) maxSpeed = s
+    const vs = r['VSpd(m/s)']
+    if (vs != null && Number.isFinite(vs)) {
+      if (vs > maxClimb) maxClimb = vs
+      if (vs < maxSink) maxSink = vs
+    }
     const v = r['RxBt(V)']
     if (v > 0) {
       voltageSeen = true
@@ -341,8 +384,10 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
     maxAlt,
     minAlt,
     maxSpeed,
-    maxClimb: 0,
-    maxSink: 0,
+    // null = the log carries no vertical-speed source (the UI hides the
+    // tiles instead of showing a made-up 0.0 m/s).
+    maxClimb: maxClimb === -Infinity ? null : maxClimb,
+    maxSink: maxSink === Infinity ? null : maxSink,
     distanceKm: totalDistKm,
     maxDistFromHomeKm,
     minVoltage: voltageSeen ? minVoltage : null,
@@ -370,17 +415,16 @@ export function mapToViewerLog(parsed, filename, diag = () => {}, opts = {}) {
   // carry) is still alive. Never allowed to break parsing: any detector
   // error is captured as {id, error_name} for main-thread Sentry.
   try {
+    // Same slow-frame arrays the flight-mode lookup above used (already
+    // sanitized once — sanitizeDecodedTimes mutates in place).
     let slow = null
-    const slowNames = parsed.slowFieldNames
-    if (slowNames && slowNames.length) {
-      const slowTimes = parsed.slowTimes
-      const slowN = sanitizeDecodedTimes(slowTimes)
+    if (slowNames.length) {
       slow = {
-        names: Array.from(slowNames),
+        names: slowNames,
         times: slowTimes,
-        frames: parsed.slowFrames,
-        cols: parsed.slowCols,
-        n: slowN,
+        frames: slowFrames,
+        cols: slowCols,
+        n: numSlow,
         t0Us: mainTimes[0],
       }
     }
@@ -531,4 +575,62 @@ function navStateLabel(v) {
   if (v == null) return ''
   const i = Math.round(v)
   return NAV_PERSISTENT_LABELS[i] ?? `FM${i}`
+}
+
+// iNAV `flightModeFlags_e` (src/main/fc/runtime_config.h, checked against
+// 9.0.1) — the bits of the slow-frame `activeFlightModeFlags` field.
+const INAV_FM = {
+  ANGLE: 1 << 0,
+  HORIZON: 1 << 1,
+  ALTHOLD: 1 << 3,
+  RTH: 1 << 4,
+  POSHOLD: 1 << 5,
+  LAUNCH: 1 << 7,
+  MANUAL: 1 << 8,
+  FAILSAFE: 1 << 9,
+  WP: 1 << 11,
+  COURSE_HOLD: 1 << 12,
+  TURTLE: 1 << 15,
+  ANGLEHOLD: 1 << 17,
+  FW_AUTOLAND: 1 << 18,
+  SEND_TO: 1 << 19,
+}
+
+/**
+ * Name the active iNAV flight mode from `activeFlightModeFlags`. Several
+ * bits can be set at once; the order follows iNAV 9's own OSD flight-mode
+ * element (osd.c, OSD_FLYMODE), so the label is what the pilot saw in the
+ * goggles. One addition: LAUNCH (which iNAV shows as a message rather
+ * than a mode) is named, because it matters on a wing's take-off.
+ */
+export function inavFlightModeLabel(flags) {
+  const f = flags >>> 0
+  const on = bit => (f & bit) !== 0
+  if (on(INAV_FM.FW_AUTOLAND)) return 'FW_LANDING'
+  if (on(INAV_FM.FAILSAFE)) return 'FAILSAFE'
+  if (on(INAV_FM.MANUAL)) return 'MANUAL'
+  if (on(INAV_FM.SEND_TO) && !on(INAV_FM.WP)) return 'SEND_TO'
+  if (on(INAV_FM.TURTLE)) return 'TURTLE'
+  if (on(INAV_FM.RTH)) return 'RTH'
+  if (on(INAV_FM.LAUNCH)) return 'LAUNCH'
+  if (on(INAV_FM.POSHOLD)) return 'POS_HOLD'
+  if (on(INAV_FM.COURSE_HOLD)) return on(INAV_FM.ALTHOLD) ? 'CRUISE' : 'COURSE_HOLD'
+  if (on(INAV_FM.WP)) return 'WP'
+  if (on(INAV_FM.ALTHOLD)) return 'ALT_HOLD'
+  if (on(INAV_FM.ANGLE)) return 'ANGLE'
+  if (on(INAV_FM.HORIZON)) return 'HORIZON'
+  if (on(INAV_FM.ANGLEHOLD)) return 'ANGLE_HOLD'
+  return 'ACRO'
+}
+
+/**
+ * Row label: the active-flag mode when the log has it (iNAV slow frames),
+ * else the nav-FSM label from navState. Two nav states the flags can't
+ * express keep their navState name.
+ */
+export function flightModeLabel(navState, activeFlags) {
+  const nav = navStateLabel(navState)
+  if (activeFlags == null || !Number.isFinite(activeFlags)) return nav
+  if (nav === 'EMERG_LANDING' || nav === 'MIXER_TRANSITION') return nav
+  return inavFlightModeLabel(activeFlags)
 }

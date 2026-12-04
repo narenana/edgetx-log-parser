@@ -104,6 +104,12 @@ export function initSentry() {
       /error loading dynamically imported module/i,
       /Failed to fetch dynamically imported module/i,
       /Importing a module script failed/i,
+      // A third-party map server (ArcGIS imagery/elevation, OpenStreetMap)
+      // answered a Cesium tile or terrain request with an HTTP error, and
+      // Cesium let the rejection go unhandled. It's a plain RequestErrorEvent
+      // object — no stack, nothing of ours to fix; the tile just doesn't
+      // draw (Sentry RC-LOG-VIEWER-Y, a 500).
+      /Object captured as promise rejection with keys: response, responseHeaders, statusCode/,
     ],
 
     // Default integrations include Breadcrumbs which records console logs,
@@ -232,6 +238,19 @@ export function reportChunkLoadFailed(key) {
 
 // Re-export the React Error Boundary so main.jsx can wrap <App />.
 export const SentryErrorBoundary = Sentry.ErrorBoundary
+
+/**
+ * A visualisation pane (3D globe, attitude view) crashed and was contained
+ * by ViewErrorBoundary. Reported like the app-level boundary would, plus a
+ * `view` tag; the rest of the viewer kept working.
+ */
+export function reportViewError(err, view, componentStack) {
+  if (!isSentryAvailable() || !initialized) return
+  Sentry.captureException(err, {
+    tags: { view: String(view || 'unknown').slice(0, 20), boundary: 'view' },
+    contexts: componentStack ? { react: { componentStack: String(componentStack).slice(0, 2000) } } : undefined,
+  })
+}
 
 /**
  * Debrief detector failures — shape-only reporting ({id, error_name}),

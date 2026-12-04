@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mapToViewerLog, sanitizeDecodedTimes } from './blackbox-mapper'
+import { mapToViewerLog, sanitizeDecodedTimes, inavFlightModeLabel, flightModeLabel } from './blackbox-mapper'
 
 /**
  * Build a minimal fake of the WASM parser's FlightLog output so we can
@@ -204,5 +204,90 @@ describe('mapToViewerLog — other unit conventions', () => {
     )
     expect(log.rows[0]['RxBt(V)']).toBeCloseTo(16.6)
     expect(log.hasBattery).toBe(true)
+  })
+})
+
+describe('flight mode — iNAV activeFlightModeFlags', () => {
+  // Bits from iNAV's flightModeFlags_e (fc/runtime_config.h, 9.0.1).
+  const ANGLE = 1 << 0, HORIZON = 1 << 1, ALTHOLD = 1 << 3, RTH = 1 << 4,
+    POSHOLD = 1 << 5, LAUNCH = 1 << 7, MANUAL = 1 << 8, FAILSAFE = 1 << 9,
+    WP = 1 << 11, COURSE_HOLD = 1 << 12, TURTLE = 1 << 15, ANGLEHOLD = 1 << 17,
+    FW_AUTOLAND = 1 << 18, SEND_TO = 1 << 19
+
+  it('names single modes', () => {
+    expect(inavFlightModeLabel(0)).toBe('ACRO')
+    expect(inavFlightModeLabel(MANUAL)).toBe('MANUAL')
+    expect(inavFlightModeLabel(ANGLE)).toBe('ANGLE')
+    expect(inavFlightModeLabel(HORIZON)).toBe('HORIZON')
+    expect(inavFlightModeLabel(ANGLEHOLD)).toBe('ANGLE_HOLD')
+    expect(inavFlightModeLabel(TURTLE)).toBe('TURTLE')
+    expect(inavFlightModeLabel(POSHOLD)).toBe('POS_HOLD')
+    expect(inavFlightModeLabel(WP)).toBe('WP')
+  })
+
+  it("follows iNAV's OSD priority when several bits are set", () => {
+    expect(inavFlightModeLabel(FAILSAFE | RTH | ANGLE)).toBe('FAILSAFE')
+    expect(inavFlightModeLabel(FW_AUTOLAND | FAILSAFE)).toBe('FW_LANDING')
+    expect(inavFlightModeLabel(RTH | ALTHOLD | ANGLE)).toBe('RTH')
+    expect(inavFlightModeLabel(COURSE_HOLD | ALTHOLD | ANGLE)).toBe('CRUISE')
+    expect(inavFlightModeLabel(COURSE_HOLD | ANGLE)).toBe('COURSE_HOLD')
+    expect(inavFlightModeLabel(ALTHOLD | ANGLE)).toBe('ALT_HOLD')
+    expect(inavFlightModeLabel(LAUNCH | ANGLE)).toBe('LAUNCH')
+    expect(inavFlightModeLabel(SEND_TO)).toBe('SEND_TO')
+    expect(inavFlightModeLabel(SEND_TO | WP)).toBe('WP')
+  })
+
+  it('prefers the flags over navState, which iNAV 9 logs as 0 without a nav mode', () => {
+    expect(flightModeLabel(0, MANUAL)).toBe('MANUAL')
+    expect(flightModeLabel(1, ANGLE)).toBe('ANGLE') // nav idle + ANGLE
+    expect(flightModeLabel(1, null)).toBe('MANUAL') // no slow frames: navState table
+    expect(flightModeLabel(0, null)).toBe('')
+    expect(flightModeLabel(22, FAILSAFE)).toBe('EMERG_LANDING') // flags can't say this
+  })
+
+  it('labels each row from the slow frame in force at that time', () => {
+    // Synthetic flight: ANGLE launch, MANUAL from 1 s, RTH from 2 s. The
+    // first slow frame carries time 0, as the real decoder emits it.
+    const parsed = makeParsed(['time', 'navState'], [[0, 0], [0, 0], [0, 0], [0, 0]], [10e6, 10.5e6, 11.2e6, 12.4e6])
+    parsed.slowFieldNames = ['flightModeFlags', 'activeFlightModeFlags']
+    parsed.slowCols = 2
+    parsed.slowTimes = Float64Array.from([0, 11e6, 12e6])
+    parsed.slowFrames = Float64Array.from([1025, ANGLE, 1025, MANUAL, 1281, RTH | ANGLE])
+    const log = mapToViewerLog(parsed, 'modes.txt')
+    expect(log.rows.map(r => r.FM)).toEqual(['ANGLE', 'ANGLE', 'MANUAL', 'RTH'])
+    expect(log.flightModes).toEqual(['ANGLE', 'MANUAL', 'RTH'])
+  })
+})
+
+describe('vertical speed', () => {
+  it("uses iNAV's navVel[2] (cm/s, up = +) and fills climb/sink stats", () => {
+    const log = mapToViewerLog(
+      makeParsed(['time', 'navVel[2]'], [[0, 0], [0, 850], [0, -1240], [0, 30]], [0, 0.5e6, 1e6, 1.5e6]),
+      'vario.txt',
+    )
+    expect(log.rows.map(r => r['VSpd(m/s)'])).toEqual([0, 8.5, -12.4, 0.3])
+    expect(log.stats.maxClimb).toBeCloseTo(8.5)
+    expect(log.stats.maxSink).toBeCloseTo(-12.4)
+  })
+
+  it('falls back to the GPS NED down-velocity (sign flipped)', () => {
+    const parsed = makeParsed(['time'], [[0], [0]], [0, 1e6])
+    parsed.hasGps = true
+    parsed.gpsCols = 4
+    parsed.gpsFieldNames = ['GPS_fixType', 'GPS_coord[0]', 'GPS_coord[1]', 'GPS_velned[2]']
+    parsed.gpsTimes = Float64Array.from([0, 1e6])
+    parsed.gpsFrames = Float64Array.from([
+      3, 100000000, 200000000, -300,  // climbing 3 m/s
+      3, 100000100, 200000100, 200,   // sinking 2 m/s
+    ])
+    const log = mapToViewerLog(parsed, 'gpsVel.txt')
+    expect(log.rows.map(r => r['VSpd(m/s)'])).toEqual([3, -2])
+  })
+
+  it('leaves climb/sink null (not a made-up 0) when nothing measures it', () => {
+    const log = mapToViewerLog(makeParsed(['time', 'vbat'], [[0, 1600], [0, 1590]], [0, 1e6]), 'noVario.txt')
+    expect(log.rows[0]['VSpd(m/s)']).toBeNull()
+    expect(log.stats.maxClimb).toBeNull()
+    expect(log.stats.maxSink).toBeNull()
   })
 })

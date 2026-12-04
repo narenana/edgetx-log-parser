@@ -4,6 +4,7 @@ import { parseEdgeTXLog } from './utils/parseLog'
 import { parseBlackboxBuffer, looksLikeBlackbox, prewarmBlackboxParser } from './utils/parseBlackbox'
 import { loadLogFromUrl } from './utils/loadLogFromUrl'
 import { lazyWithReload } from './utils/lazyWithReload'
+import { webglAvailable } from './utils/webgl'
 import { initAnalytics, getConsent, track, usageBeacon } from './utils/analytics'
 import { feedbackContext } from './utils/feedback'
 import ConsentBanner from './components/ConsentBanner'
@@ -142,6 +143,12 @@ export default function App() {
   // Classic / 3D-Globe segmented control — the redesign folds the old 44px
   // view-toggle band into the top bar to give the globe that vertical space.
   const [viewMode, setViewMode] = useState(2) // 1 = classic, 2 = 3D globe
+  // Used by a pane that can't render (no WebGL / crashed globe) to offer
+  // "Switch to Classic view".
+  const changeViewMode = useCallback(mode => {
+    setViewMode(mode)
+    track('view_changed', { mode: mode === 1 ? 'classic' : 'globe', via: 'fallback' })
+  }, [])
   const fileInputRef = useRef(null)
   // Feedback dialog: mounted on first open, then kept (closed = renders
   // nothing) so a half-written comment survives an accidental close.
@@ -374,6 +381,18 @@ export default function App() {
 
   const activeLog = logs[activeIndex]
 
+  // No usable WebGL (hardware acceleration off, a blocked GPU driver): the
+  // 3D globe can't start, so the first log opens in Classic, where the 2D
+  // map works, instead of on a "3D globe unavailable" message. Probed
+  // lazily — only once a log is open, never on the landing page — and
+  // once, so a later explicit "3D Globe" click still shows why it can't.
+  const webglCheckedRef = useRef(false)
+  useEffect(() => {
+    if (!activeLog || webglCheckedRef.current) return
+    webglCheckedRef.current = true
+    if (!webglAvailable()) setViewMode(1)
+  }, [activeLog])
+
   const openFeedback = () => {
     setFeedbackMounted(true)
     setFeedbackOpen(true)
@@ -493,6 +512,7 @@ export default function App() {
             log={activeLog}
             theme={theme}
             viewMode={viewMode}
+            onViewModeChange={changeViewMode}
             autoPlay={autoPlayArmed}
             onAutoPlayConsumed={() => setAutoPlayArmed(false)}
           />

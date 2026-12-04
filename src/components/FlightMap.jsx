@@ -1,23 +1,11 @@
 import { useMemo, useEffect } from 'react'
 import { MapContainer, TileLayer, Polyline, CircleMarker, useMap } from 'react-leaflet'
 
-export const FM_COLORS = {
-  ANGL: '#9ece6a',
-  RTH: '#f7768e',
-  CRUZ: '#7dcfff',
-  MANU: '#565f89',
-  ACRO: '#ff9e64',
-  HOLD: '#bb9af7',
-  NAVWP: '#e0af68',
-  POSHOLD: '#bb9af7',
-  ALTHOLD: '#ff79c6',
-  LAND: '#f7768e',
-}
-const DEFAULT_FM_COLOR = '#7aa2f7'
+import { fmColor } from '../utils/flightModeColors'
 
-export function fmColor(mode) {
-  return FM_COLORS[mode] || DEFAULT_FM_COLOR
-}
+// Re-exported for existing importers; the palette lives in utils so the 3D
+// globe can share it without pulling Leaflet into its chunk.
+export { FM_COLORS, fmColor } from '../utils/flightModeColors'
 
 function BoundsFitter({ bounds }) {
   const map = useMap()

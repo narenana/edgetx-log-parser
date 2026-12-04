@@ -4,8 +4,10 @@
  * meaningful without any model. Copy rules: pilot's language, no blame,
  * numbers inline, one concrete action per check item.
  */
+import { fmtMMSS } from '../utils/format.js'
+
 const n = (v, d = 0, unit = '') => (v == null || isNaN(v) ? '—' : `${(+v).toFixed(d)}${unit}`)
-const mmss = s => (s == null ? '—' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`)
+const mmss = fmtMMSS
 
 // Board-specific bench advice, keyed by the firmware target token.
 // Data-only: extending this table is a copy change, not code (design §5).
