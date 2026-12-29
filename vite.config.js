@@ -1,5 +1,7 @@
 import { createRequire } from 'node:module'
-import { defineConfig } from 'vite'
+import { execFileSync } from 'node:child_process'
+import { defineConfig, loadEnv } from 'vite'
+import { reportingBuild } from './sentryBuild'
 import react from '@vitejs/plugin-react'
 import cesium from 'vite-plugin-cesium'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -35,20 +37,17 @@ const htmlVersionToken = {
   },
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ command, mode }) => {
   const isDesktop = process.env.VITE_BUILD_TARGET === 'desktop'
 
-  // Sentry source-map upload. Only runs when an auth token is set (CI /
-  // local with creds in .env.local). Without the token the plugin is
-  // skipped entirely, so dev builds and contributors without Sentry
-  // access still build cleanly. The token must be in the build env
-  // (Cloudflare Pages env vars), not in any committed file.
-  const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN
-  const sentryOrg = process.env.SENTRY_ORG
-  const sentryProject = process.env.SENTRY_PROJECT
-  const sentryRelease = process.env.VITE_RELEASE
-  const sentryUploadEnabled =
-    !!sentryAuthToken && !!sentryOrg && !!sentryProject && !isDesktop
+  const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env };
+  let head = '', branch = '';
+  try {
+    head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim();
+  } catch { /* No verified revision, no telemetry. */ }
+  const target = reportingBuild(command, mode, head, branch, env);
+  const sentryUploadEnabled = target.upload
 
   const pwa = VitePWA({
     // Re-enabled after the self-destroying flush deploy ran for ~2 weeks.
@@ -171,6 +170,13 @@ export default defineConfig(() => {
   })
 
   return {
+    // A production DSN from .env.production must never leak into a preview.
+    envPrefix: ['VITE_BUILD_TARGET', 'VITE_CESIUM_TOKEN', 'VITE_GA_ID', 'VITE_FEEDBACK_API', 'VITE_USAGE_API', 'VITE_DEBRIEF_API'],
+    define: {
+      'import.meta.env.VITE_SENTRY_DSN': JSON.stringify(target.dsn),
+      'import.meta.env.VITE_SENTRY_STAGE': JSON.stringify(target.stage),
+      'import.meta.env.VITE_RELEASE': JSON.stringify(target.release),
+    },
     // wasm + topLevelAwait teach Vite/Rollup to handle the ESM-style WASM
     // import that `wasm-pack build --target bundler` emits — needed by
     // `@narenana/blackbox-parser`. Order matters: wasm before topLevelAwait.
@@ -186,13 +192,12 @@ export default defineConfig(() => {
       ...(sentryUploadEnabled
         ? [
             sentryVitePlugin({
-              authToken: sentryAuthToken,
-              org: sentryOrg,
-              project: sentryProject,
-              release: sentryRelease ? { name: sentryRelease } : undefined,
+              authToken: env.SENTRY_AUTH_TOKEN,
+              org: env.SENTRY_ORG,
+              project: env.SENTRY_PROJECT,
+              release: { name: target.release },
               telemetry: false,
-              // Plugin's default sourcemaps config uploads dist/**/*.map
-              // and then deletes them so they don't ship to users. Good.
+              sourcemaps: { filesToDeleteAfterUpload: ['dist/**/*.map'] },
             }),
           ]
         : []),

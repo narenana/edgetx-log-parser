@@ -37,8 +37,10 @@
  */
 
 import * as Sentry from '@sentry/react'
+import { allowedHost, previewFilter } from './reporting'
 
 const DSN = import.meta.env.VITE_SENTRY_DSN
+const STAGE = import.meta.env.VITE_SENTRY_STAGE
 const RELEASE = import.meta.env.VITE_RELEASE || 'dev'
 const IS_WEB = import.meta.env.VITE_BUILD_TARGET === 'web'
 
@@ -53,19 +55,9 @@ let consentGranted = false
  * users are neither on a localhost host nor flagged navigator.webdriver,
  * so this keeps the prod project clean without losing any real signal.
  */
-function isLocalOrAutomated() {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.webdriver) return true
-    const h = (typeof location !== 'undefined' && location.hostname) || ''
-    return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' ||
-      h.endsWith('.local') || h.endsWith('.localhost') || h.endsWith('.test')
-  } catch {
-    return false
-  }
-}
-
 export function isSentryAvailable() {
-  return IS_WEB && !!DSN && !isLocalOrAutomated()
+  return IS_WEB && !!DSN && typeof location !== 'undefined' &&
+    !globalThis.navigator?.webdriver && allowedHost(STAGE, location)
 }
 
 /**
@@ -77,6 +69,16 @@ export function initSentry() {
   if (!isSentryAvailable()) return
 
   initialized = true
+
+  if (STAGE === 'staging') {
+    Sentry.init({
+      dsn: DSN, release: RELEASE, environment: STAGE,
+      sendDefaultPii: false, sendClientReports: false, defaultIntegrations: false,
+      integrations: [Sentry.globalHandlersIntegration(), Sentry.dedupeIntegration()],
+      beforeSend: previewFilter(location.hostname, RELEASE),
+    })
+    return
+  }
 
   Sentry.init({
     beforeBreadcrumb(crumb) {
@@ -90,7 +92,7 @@ export function initSentry() {
     },
     dsn: DSN,
     release: RELEASE,
-    environment: import.meta.env.MODE,
+    environment: STAGE,
     sendDefaultPii: false,
 
     ignoreErrors: [
@@ -169,7 +171,7 @@ export function initSentry() {
  * with future error events so we can see what happened before a crash.
  */
 export function upgradeSentryConsent() {
-  if (consentGranted) return
+  if (consentGranted || STAGE !== 'production') return
   consentGranted = true
   if (!initialized) return
 

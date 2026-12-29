@@ -5,7 +5,20 @@ so they can be debugged. This page is the human-readable summary of exactly
 what gets sent. The implementation is in
 [`src/utils/sentry.js`](src/utils/sentry.js).
 
-## Loading model
+## Preview builds
+
+Feature branches use the shared `preview-staging` project. Staging builds only
+report from HTTPS branch previews on Cloudflare Pages and the website's
+staging hosts under `/log-viewer/`. The browser reports up to five distinct
+failures per page using the app, preview host, revision, fixed error category
+and numeric source position. Reports exclude messages, URLs, flight logs,
+user identity, breadcrumbs and replay, even after consent.
+
+Desktop, local, automated and unverified builds stay silent. A production
+bundle on a preview host and a preview bundle on a production host also stay
+silent.
+
+## Production loading model
 
 Sentry boots on every page load (when `VITE_SENTRY_DSN` is set) in
 **always-anonymous mode** — no PII, no IP address, URL query strings
@@ -22,8 +35,8 @@ attach breadcrumbs (which buttons you clicked) to future error reports.
 | `_ga` analytics cookie | not set | set | not set |
 | GA4 cookieless pings | sent | upgraded to full | continue cookieless |
 
-To turn Sentry off entirely, leave `VITE_SENTRY_DSN` empty in the build
-environment. The whole module compiles to a no-op in that case.
+To disable production reporting, leave `VITE_SENTRY_DSN` empty in the
+production build environment.
 
 ## What gets sent on a crash
 
@@ -37,7 +50,7 @@ A crash report contains, at most:
 When the crash is a flight-log parse failure (both Rust and C parsers
 rejected your file), the report ALSO carries:
 - File size in bytes
-- Filename **basename only** (no directory path)
+- File extension
 - Firmware revision string from the log header (e.g. `INAV 9.0.1`)
 - Frame schema field names (the column list, e.g. `["loopIteration","time","axisP[0]"]`)
 - The parser error message
@@ -63,7 +76,7 @@ touching your actual flight data.
 
 ## Turning it off
 
-In a build environment, leave `VITE_SENTRY_DSN` empty.
+In a production build environment, leave `VITE_SENTRY_DSN` empty.
 
 In a running browser session, opening DevTools and clearing
 `localStorage.analytics-consent-v1` brings the banner back; clicking
@@ -72,9 +85,9 @@ Decline keeps Sentry running but in the most-anonymous configuration
 
 ## Source maps
 
-The build pipeline uploads source maps to Sentry at deploy time
-(`@sentry/vite-plugin` runs when `SENTRY_AUTH_TOKEN` + `SENTRY_ORG` +
-`SENTRY_PROJECT` are set in CI). The maps are deleted from `dist/`
+Only a verified Cloudflare Pages build of `master` can upload source maps.
+It requires `SENTRY_AUTH_TOKEN`, `SENTRY_ORG=narenanacom` and
+`SENTRY_PROJECT=rc-log-viewer`. The maps are deleted from `dist/`
 after upload, so users never download them. This lets stack traces in
 the Sentry UI resolve to readable React component names instead of
 minified `(c5)→(b3)` symbols.
