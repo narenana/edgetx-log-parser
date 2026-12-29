@@ -1,5 +1,11 @@
 # Working notes for this repo
 
+## Sentry on previews
+
+Read [SENTRY.md](SENTRY.md#preview-builds) before changing error reporting,
+build targets or proxy hosts. Keep preview errors in `preview-staging` and
+test both directions of the production boundary with the mocked SDK.
+
 ## Until 17 Nov 2026: keep the one-site plan up to date
 
 Owner decision, 6 Oct 2026: narenana is moving every indexable page onto www.narenana.com. The log viewer's URLs

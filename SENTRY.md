@@ -7,16 +7,47 @@ what gets sent. The implementation is in
 
 ## Preview builds
 
-Feature branches use the shared `preview-staging` project. Staging builds only
-report from HTTPS branch previews on Cloudflare Pages and the website's
-staging hosts under `/log-viewer/`. The browser reports up to five distinct
-failures per page using the app, preview host, revision, fixed error category
-and numeric source position. Reports exclude messages, URLs, flight logs,
-user identity, breadcrumbs and replay, even after consent.
+Search the shared Sentry project `preview-staging` (ID `4512686100643840`)
+with `environment:staging app:rc-log-viewer`. Narrow by the `preview` tag
+(browser hostname) and release `rc-log-viewer-staging@<first 12 Git SHA characters>`.
+Production uses a separate project (ID `4511332010229760`).
 
-Desktop, local, automated and unverified builds stay silent. A production
-bundle on a preview host and a preview bundle on a production host also stay
-silent.
+[`sentryBuild.js`](sentryBuild.js) selects one project for a production-mode
+web build. It checks the Git revision and branch against Cloudflare Pages
+metadata when present. [`allowedHost`](src/utils/reporting.js) then checks
+the browser's HTTPS host on the default port.
+
+| Build | Allowed hosts |
+| --- | --- |
+| Feature branch | One label before `.edgetx-log-parser.pages.dev` |
+| Feature branch behind the website | Only under `/log-viewer/` on `latest.narenana.com`, `narenana-website.narenana.workers.dev` and its branch-prefixed hosts |
+| `master` | `edgetx-log-parser.pages.dev`, or `/log-viewer/` on `www.narenana.com` and `narenana.com` |
+
+Desktop builds, localhost, WebDriver, unverified revisions and mismatched
+builds and hosts stay silent. Sentry's origin filters are active too.
+Copying a bundle or changing a proxy cannot switch projects. A staging
+proxy serving the current production build gets no staging reports.
+Older deployments and cached bundles keep their original code. Rebuild
+the branch and check the release served by the proxy before testing.
+
+Previews group errors by app, area, fixed error class and numeric source
+position. Each page sends at most five distinct signatures. Reports exclude
+raw messages, URLs, names, log data, GPS, breadcrumbs and replay even after
+consent. Preview builds skip source maps and uploads.
+
+### Verify or extend preview reporting
+
+Run `npm test -- src/utils/reporting.test.js src/utils/sentry.test.js`
+and `npm run build`. The tests use synthetic fixtures and a mocked SDK.
+Add positive and negative host cases in those tests before changing
+`allowedHost` and the Sentry origin filters. Keep both cross-project tests.
+For a preview, inspect the built assets for only the staging project ID
+and expected release. This check requires neither a flight log nor live traffic.
+
+On 29 Dec 2026, the [feature preview](https://796addb5.edgetx-log-parser.pages.dev/)
+at `f602595c2380` passed static asset checks. The staging change remains on
+`codex/rc-log-viewer-sentry-staging`. Production and the website's proxy
+selection were unchanged.
 
 ## Production loading model
 
